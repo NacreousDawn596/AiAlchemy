@@ -38,15 +38,25 @@ public class AlchemyManager {
     }
     
     public void tick(ServerWorld world) {
-        cooldowns.entrySet().removeIf(entry -> {
-            entry.setValue(entry.getValue() - 1);
-            return entry.getValue() <= 0;
-        });
+        // Update cooldowns - FIXED VERSION
+        Iterator<Map.Entry<UUID, Integer>> iterator = cooldowns.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<UUID, Integer> entry = iterator.next();
+            int newValue = entry.getValue() - 1;
+            if (newValue <= 0) {
+                iterator.remove();
+            } else {
+                cooldowns.put(entry.getKey(), newValue);
+            }
+        }
         
+        // Process pending jobs
         processPendingJobs(world);
         
+        // Find items near players
         List<ItemEntity> items = findNearbyItems(world);
         
+        // Check pairs
         checkPairs(world, items);
     }
     
@@ -98,8 +108,10 @@ public class AlchemyManager {
         String idA = ItemCombiner.getItemId(itemA);
         String idB = ItemCombiner.getItemId(itemB);
         
+        // Create pair key (order-independent)
         String pairKey = makePairKey(idA, idB);
         
+        // Check if this pair is already being processed
         if (!activePairs.add(pairKey)) {
             return; // Already processing this combo
         }
@@ -107,13 +119,16 @@ public class AlchemyManager {
         UUID uuidA = itemA.getUuid();
         UUID uuidB = itemB.getUuid();
         
+        // Check cache first
         String cached = cache.get(idA, idB);
         
         if (cached != null) {
+            // Cache hit - execute immediately
             pendingJobs.offer(new CraftJob(uuidA, uuidB, cached));
             activePairs.remove(pairKey);
             addCooldowns(uuidA, uuidB);
         } else {
+            // Cache miss - async AI call
             CompletableFuture.supplyAsync(() -> {
                 String result = ollama.combineWithRetry(idA, idB);
                 return result != null ? result : "minecraft:stick"; // Fallback
@@ -144,6 +159,7 @@ public class AlchemyManager {
         int processed = 0;
         
         while ((job = pendingJobs.poll()) != null && processed < MAX_JOBS_PER_TICK) {
+            // Resolve entities on main thread
             ItemEntity itemA = findEntityByUuid(world, job.uuidA);
             ItemEntity itemB = findEntityByUuid(world, job.uuidB);
             
@@ -162,7 +178,7 @@ public class AlchemyManager {
                 return itemEntity;
             }
         } catch (Exception e) {
-            AiAlchemyMod.LOGGER.error("Error finding entity by UUID: {}", uuid, e);
+            // Entity no longer exists
         }
         return null;
     }
